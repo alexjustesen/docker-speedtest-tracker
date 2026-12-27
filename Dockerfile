@@ -34,7 +34,6 @@ RUN npm run build
 
 FROM php AS production
 ARG TARGETARCH
-ARG LIBRESPEED_CLI_VERSION=1.0.15
 ARG OOKLA_CLI_VERSION=1.3.0
 
 LABEL org.opencontainers.image.title="speedtest-tracker-docker" \
@@ -44,7 +43,7 @@ ENV AUTORUN_ENABLED="true" \
     PHP_OPCACHE_ENABLE="1" \
     SHOW_WELCOME_MESSAGE="false"
 
-RUN apk add --no-cache jq iperf3 iputils
+RUN apk add --no-cache iputils
 
 RUN set -eu; \
     case "${TARGETARCH}" in \
@@ -52,16 +51,12 @@ RUN set -eu; \
         arm64) ookla_arch=aarch64 ;; \
         *) echo "Unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
-    curl --fail --silent --show-error --location --retry 3 -o /tmp/librespeed-cli.tgz \
-        "https://github.com/librespeed/speedtest-cli/releases/download/v${LIBRESPEED_CLI_VERSION}/librespeed-cli_${LIBRESPEED_CLI_VERSION}_linux_${TARGETARCH}.tar.gz"; \
     curl --fail --silent --show-error --location --retry 3 -o /tmp/speedtest-cli.tgz \
         "https://install.speedtest.net/app/cli/ookla-speedtest-${OOKLA_CLI_VERSION}-linux-${ookla_arch}.tgz"; \
-    mkdir -p /usr/share/licenses/librespeed-cli /usr/share/doc/ookla-speedtest; \
-    tar -xzf /tmp/librespeed-cli.tgz -C /usr/bin librespeed-cli; \
-    tar -xzf /tmp/librespeed-cli.tgz -C /usr/share/licenses/librespeed-cli LICENSE; \
+    mkdir -p /usr/share/doc/ookla-speedtest; \
     tar -xzf /tmp/speedtest-cli.tgz -C /usr/bin speedtest; \
     tar -xzf /tmp/speedtest-cli.tgz -C /usr/share/doc/ookla-speedtest speedtest.md speedtest.5; \
-    rm /tmp/librespeed-cli.tgz /tmp/speedtest-cli.tgz
+    rm /tmp/speedtest-cli.tgz
 
 COPY root/ /
 

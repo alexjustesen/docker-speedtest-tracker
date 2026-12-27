@@ -46,5 +46,4 @@ done
 
 docker exec "$container" curl -fsSL --max-time 5 http://localhost:8080/ >/dev/null
 docker exec "$container" speedtest --version
-docker exec "$container" librespeed-cli --version
 docker stop --time 30 "$container" >/dev/null
