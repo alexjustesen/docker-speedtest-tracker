@@ -1,7 +1,7 @@
-#!/bin/sh
+#!/command/with-contenv sh
 
 # Change to the application directory
-cd /var/www/html
+cd /var/www/html || exit 1
 
 # Run the Laravel queue worker
-php artisan queue:work --quiet --sleep=5 --tries=3
+exec php artisan queue:work --quiet --sleep=5 --tries=3

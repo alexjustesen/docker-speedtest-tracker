@@ -1,59 +1,34 @@
 name: Test Docker Builds
 
 on:
-  push:
-    branches-ignore:
-      - main
   pull_request:
-    branches-ignore:
-      - main
+    branches: [main]
   workflow_dispatch:
 
+concurrency:
+  group: docker-test-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  test-amd64:
-    runs-on: ubuntu-24.04
+  build:
     permissions:
       contents: read
+    uses: ./.github/workflows/build.yml
 
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Test build amd64 Dockerfile
-        uses: docker/build-push-action@v5
-        with:
-          context: .
-          file: ./Dockerfile
-          platforms: linux/amd64
-          push: false
-          build-args: |
-            RELEASE_TAG=latest
-          cache-from: type=gha,scope=test-amd64
-          cache-to: type=gha,mode=max,scope=test-amd64
-
-  test-arm64:
+  # Stable check name for the branch ruleset. It summarizes every
+  # architecture, so adding or renaming matrix entries won't change it.
+  result:
+    name: Docker build
+    if: always()
+    needs: build
     runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-
+    permissions: {}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Test build arm64 Dockerfile
-        uses: docker/build-push-action@v5
-        with:
-          context: .
-          file: ./Dockerfile.arm64
-          platforms: linux/arm64
-          push: false
-          build-args: |
-            RELEASE_TAG=latest
-          cache-from: type=gha,scope=test-arm64
-          cache-to: type=gha,mode=max,scope=test-arm64
+      - name: Require every architecture to pass
+        env:
+          RESULT: ${{ needs.build.result }}
+        run: |
+          if [[ $RESULT != success ]]; then
+            echo "Docker build and smoke tests finished with: $RESULT" >&2
+            exit 1
+          fi
