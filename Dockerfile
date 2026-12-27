@@ -42,8 +42,7 @@ LABEL org.opencontainers.image.title="speedtest-tracker-docker" \
 
 ENV AUTORUN_ENABLED="true" \
     PHP_OPCACHE_ENABLE="1" \
-    SHOW_WELCOME_MESSAGE="false" \
-    TRUSTED_PROXY="local"
+    SHOW_WELCOME_MESSAGE="false"
 
 RUN apk add --no-cache jq iperf3 iputils
 

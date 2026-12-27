@@ -49,11 +49,14 @@ The database volume path in this example is for PostgreSQL 18. If you're already
 
 ### Reverse proxies
 
-The image sets `TRUSTED_PROXY=local` for nginx. That lets proxies connecting from Docker networks, the LAN, or loopback pass the real client IP. Only expose the application through your proxy when you rely on those forwarded headers.
+Two layers decide which client IP the app sees:
 
-- If Cloudflare's public edge connects directly to nginx, set `TRUSTED_PROXY=cloudflare`. A local `cloudflared` container on a private Docker network can use the default.
-- If users connect directly without a proxy, set `TRUSTED_PROXY=off` and `TRUSTED_PROXIES: ""` in the app's Compose environment to disable forwarded-header trust in nginx and Laravel, respectively.
-- Set `APP_URL` to the public address when using a reverse proxy, including `https://` if it terminates TLS.
+- **nginx** uses ServerSideUp's [`TRUSTED_PROXY`](https://serversideup.net/open-source/docker-php/docs/guide/configuring-trusted-proxies) setting. The default, `cloudflare`, trusts Cloudflare, private networks and loopback, and reads the `CF-Connecting-IP` header. Set `TRUSTED_PROXY=local` to read `X-Forwarded-For` from a proxy on a private network instead, such as Traefik, Nginx Proxy Manager, Caddy or SWAG. nginx's access logs then show the real client IP instead of the proxy's.
+- **Speedtest Tracker** uses `TRUSTED_PROXIES`, which defaults to private ranges. Behind a proxy on a private network, the app sees real client IPs without changing either setting.
+
+If users connect directly without a proxy, set `TRUSTED_PROXY=off` and `TRUSTED_PROXIES: ""` in the app's Compose environment so neither layer trusts forwarded headers.
+
+Set `APP_URL` to the public address when using a reverse proxy, including `https://` if it terminates TLS.
 
 ### Image tags
 
