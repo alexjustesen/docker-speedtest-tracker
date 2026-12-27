@@ -64,6 +64,24 @@ Set `APP_URL` to the public address when using a reverse proxy, including `https
 - `dev` builds the latest stable Speedtest Tracker release using this repository's current build configuration. `dev-amd64` and `dev-arm64` are also available.
 - The scheduled rebuild refreshes the latest stable release with patched base images and system packages.
 
+### Verifying images
+
+Published images have a signed [GitHub artifact attestation](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations/using-artifact-attestations-to-establish-provenance-for-builds). It records which workflow, commit and run built them. Verify one with the [GitHub CLI](https://cli.github.com/):
+
+```bash
+gh attestation verify oci://ghcr.io/alexjustesen/docker-speedtest-tracker:latest \
+  --repo alexjustesen/docker-speedtest-tracker \
+  --signer-workflow alexjustesen/docker-speedtest-tracker/.github/workflows/build.yml \
+  --source-ref refs/heads/main
+```
+
+Each image also includes unsigned BuildKit provenance and an SBOM for each architecture. Vulnerability scanners such as Docker Scout, Grype and Trivy can read them from the registry. To view them yourself:
+
+```bash
+docker buildx imagetools inspect ghcr.io/alexjustesen/docker-speedtest-tracker:latest --format '{{json .Provenance}}'
+docker buildx imagetools inspect ghcr.io/alexjustesen/docker-speedtest-tracker:latest --format '{{json .SBOM}}'
+```
+
 ## Building locally
 
 Use Docker with Buildx. `./build.sh latest` also requires `curl` and `jq`. The script loads the resulting image into your local Docker engine.

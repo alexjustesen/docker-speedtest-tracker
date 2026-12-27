@@ -94,7 +94,9 @@ jobs:
           platforms: linux/${{ matrix.arch }}
           pull: true
           no-cache: ${{ inputs.no_cache }}
-          provenance: ${{ inputs.publish }}
+          # Attestations need a registry push; the local docker exporter can't store them.
+          provenance: ${{ inputs.publish && 'mode=max' || 'false' }}
+          sbom: ${{ inputs.publish }}
           outputs: ${{ inputs.publish && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', needs.prepare.outputs.image) || 'type=docker' }}
           tags: ${{ !inputs.publish && 'speedtest-tracker:smoke' || '' }}
           labels: ${{ needs.prepare.outputs.labels }}
@@ -158,47 +160,105 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
 
+      # Only the exact version tag (or `dev`) is published before attestation.
+      # The moving aliases are added afterwards, so a failed attestation leaves
+      # them on the previous image.
       - name: Publish multi-architecture image
         id: manifest
         env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          tag_args=(--tag "$IMAGE:${VERSION:?Missing image version}")
-          if [[ $VERSION =~ ^([0-9]+)\.([0-9]+)\.[0-9]+$ ]]; then
-            major=${BASH_REMATCH[1]}
-            minor=${BASH_REMATCH[2]}
-            # Check again at publish time so reruns cannot move the stable aliases back.
-            latest=$(curl --fail --silent --show-error --retry 3 \
-              -H "Authorization: Bearer $GH_TOKEN" \
-              -H "Accept: application/vnd.github+json" \
-              https://api.github.com/repos/alexjustesen/speedtest-tracker/releases/latest |
-              jq -er '.tag_name | select(type == "string" and length > 0)')
-            if [[ $RELEASE_TAG == "$latest" ]]; then
-              tag_args+=(--tag "$IMAGE:latest" --tag "$IMAGE:$major" --tag "$IMAGE:$major.$minor")
-            fi
-          fi
-
           amd64=$(cat "$RUNNER_TEMP/digests/amd64")
           arm64=$(cat "$RUNNER_TEMP/digests/arm64")
-          docker buildx imagetools create "${tag_args[@]}" "$IMAGE@$amd64" "$IMAGE@$arm64"
+          docker buildx imagetools create --tag "$IMAGE:${VERSION:?Missing image version}" \
+            "$IMAGE@$amd64" "$IMAGE@$arm64"
           digest=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$IMAGE:$VERSION")
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          {
+            echo "digest=$digest"
+            echo "amd64=$amd64"
+            echo "arm64=$arm64"
+          } >> "$GITHUB_OUTPUT"
 
-      - name: Publish architecture-specific dev tags
-        if: inputs.dev
-        run: |
-          for arch in amd64 arm64; do
-            digest=$(cat "$RUNNER_TEMP/digests/$arch")
-            docker buildx imagetools create --prefer-index=false --tag "$IMAGE:dev-$arch" "$IMAGE@$digest"
-          done
-
-      - name: Attest the published image
-        if: github.event.repository.private == false
+      - name: Attest multi-architecture image
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.manifest.outputs.digest }}
           push-to-registry: true
           create-storage-record: false
+
+      # dev-amd64 and dev-arm64 point at the per-architecture digests, so they
+      # need their own attestations.
+      - name: Attest amd64 dev image
+        if: inputs.dev
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.manifest.outputs.amd64 }}
+          push-to-registry: true
+          create-storage-record: false
+
+      - name: Attest arm64 dev image
+        if: inputs.dev
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.manifest.outputs.arm64 }}
+          push-to-registry: true
+          create-storage-record: false
+
+      - name: Move release aliases
+        if: ${{ !inputs.dev }}
+        env:
+          DIGEST: ${{ steps.manifest.outputs.digest }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          if [[ ! $VERSION =~ ^([0-9]+)\.([0-9]+)\.[0-9]+$ ]]; then
+            echo "$VERSION is a pre-release; leaving latest, major and minor tags unchanged."
+            exit 0
+          fi
+          major=${BASH_REMATCH[1]}
+          minor=${BASH_REMATCH[2]}
+
+          # Check again at publish time so reruns cannot move the stable aliases back.
+          latest=$(curl --fail --silent --show-error --retry 3 \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/alexjustesen/speedtest-tracker/releases/latest |
+            jq -er '.tag_name | select(type == "string" and length > 0)')
+          if [[ $RELEASE_TAG != "$latest" ]]; then
+            echo "$RELEASE_TAG isn't the latest release ($latest); leaving latest, major and minor tags unchanged."
+            exit 0
+          fi
+
+          docker buildx imagetools create \
+            --tag "$IMAGE:latest" --tag "$IMAGE:$major" --tag "$IMAGE:$major.$minor" \
+            "$IMAGE@$DIGEST"
+          for tag in latest "$major" "$major.$minor"; do
+            actual=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$IMAGE:$tag")
+            if [[ $actual != "$DIGEST" ]]; then
+              echo "$IMAGE:$tag points at $actual, expected the attested $DIGEST" >&2
+              exit 1
+            fi
+          done
+
+      - name: Publish architecture-specific dev tags
+        if: inputs.dev
+        env:
+          AMD64: ${{ steps.manifest.outputs.amd64 }}
+          ARM64: ${{ steps.manifest.outputs.arm64 }}
+        run: |
+          for arch in amd64 arm64; do
+            digest=$AMD64
+            if [[ $arch == arm64 ]]; then
+              digest=$ARM64
+            fi
+            docker buildx imagetools create --prefer-index=false --tag "$IMAGE:dev-$arch" "$IMAGE@$digest"
+            actual=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$IMAGE:dev-$arch")
+            if [[ $actual != "$digest" ]]; then
+              echo "$IMAGE:dev-$arch points at $actual, expected the attested $digest" >&2
+              exit 1
+            fi
+          done
