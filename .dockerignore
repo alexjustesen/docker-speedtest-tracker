@@ -1,7 +1,13 @@
 /.claude
+/.git
 /.github
 /docs
+*.env
+.env.*
 build.sh
 compose.yaml
+compose.yml
 docker-compose.yaml
+docker-compose.yml
+Dockerfile*
 README.md

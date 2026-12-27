@@ -1,121 +1,75 @@
-#############################
-# Download source code (platform-independent)
-#############################
-FROM alpine:latest AS source
+# syntax=docker/dockerfile:1.19
 
-ARG RELEASE_TAG="latest"
+ARG PHP_IMAGE=serversideup/php:8.5-fpm-nginx-alpine
 
-WORKDIR /src
+FROM scratch AS source
+ARG RELEASE_TAG=main
+ADD https://github.com/alexjustesen/speedtest-tracker.git#${RELEASE_TAG} /src
 
-# Install wget and jq for downloading
-RUN apk add --no-cache wget jq
-
-# Fetch the appropriate release
-RUN set -e; \
-    if [ "${RELEASE_TAG}" = "current" ]; then \
-        wget https://github.com/alexjustesen/speedtest-tracker/archive/refs/heads/main.tar.gz \
-        && tar -xzvf main.tar.gz --strip-components=1 \
-        && rm main.tar.gz; \
-    elif [ "${RELEASE_TAG}" = "latest" ]; then \
-        LATEST_RELEASE=$(wget -q -O - https://api.github.com/repos/alexjustesen/speedtest-tracker/releases/latest | jq -r .tag_name) \
-        && wget https://github.com/alexjustesen/speedtest-tracker/archive/refs/tags/${LATEST_RELEASE}.tar.gz \
-        && tar -xzvf ${LATEST_RELEASE}.tar.gz --strip-components=1 \
-        && rm ${LATEST_RELEASE}.tar.gz; \
-    else \
-        wget https://github.com/alexjustesen/speedtest-tracker/archive/refs/tags/${RELEASE_TAG}.tar.gz \
-        && tar -xzvf ${RELEASE_TAG}.tar.gz --strip-components=1 \
-        && rm ${RELEASE_TAG}.tar.gz; \
-    fi
-
-#############################
-# Install Composer dependencies (platform-independent)
-#############################
-FROM serversideup/php:8.5-fpm-nginx-alpine-v4.5.0 AS dependencies
-
+FROM ${PHP_IMAGE} AS php
 USER root
+RUN install-php-extensions intl
 
-# Install the intl extension required by Composer dependencies
-RUN install-php-extensions intl \
-    && rm -rf /tmp/*
-
+FROM php AS dependencies
 WORKDIR /app
 
-COPY --from=source /src/composer.json /src/composer.lock /app/
+COPY --from=source /src/composer.json /src/composer.lock ./
+RUN --mount=type=cache,target=/tmp/composer-cache \
+    COMPOSER_CACHE_DIR=/tmp/composer-cache COMPOSER_ALLOW_SUPERUSER=1 \
+    composer install --no-interaction --prefer-dist --no-dev --no-scripts --no-autoloader
 
-RUN --mount=type=cache,target=/tmp/cache,uid=0,gid=0 \
-    COMPOSER_CACHE_DIR=/tmp/cache COMPOSER_ALLOW_SUPERUSER=1 composer install --no-interaction --prefer-dist --optimize-autoloader --no-dev --no-scripts
+COPY --from=source /src/ ./
+RUN --mount=type=cache,target=/tmp/composer-cache \
+    COMPOSER_CACHE_DIR=/tmp/composer-cache COMPOSER_ALLOW_SUPERUSER=1 \
+    composer install --no-interaction --prefer-dist --no-dev --optimize-autoloader
 
-COPY --from=source /src /app
-
-RUN --mount=type=cache,target=/tmp/cache,uid=0,gid=0 \
-    COMPOSER_CACHE_DIR=/tmp/cache COMPOSER_ALLOW_SUPERUSER=1 composer install --no-interaction --prefer-dist --optimize-autoloader --no-dev \
-    && chown -R www-data:www-data /app
-
-USER www-data
-
-#############################
-# Build assets (platform-independent)
-#############################
-FROM node:26-alpine AS assets
-
+FROM --platform=$BUILDPLATFORM node:26-alpine AS assets
 WORKDIR /app
 
-COPY --from=dependencies /app /app
+COPY --from=source /src/package.json /src/package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci
 
-RUN --mount=type=cache,target=/root/.npm \
-    npm ci && npm run build
+COPY --from=dependencies /app/ ./
+RUN npm run build
 
-#############################
-# Base image (amd64-specific)
-#############################
-FROM --platform=linux/amd64 serversideup/php:8.5-fpm-nginx-alpine-v4.5.0 AS base
+FROM php AS production
+ARG TARGETARCH
+ARG LIBRESPEED_CLI_VERSION=1.0.15
+ARG OOKLA_CLI_VERSION=1.3.0
 
 LABEL org.opencontainers.image.title="speedtest-tracker-docker" \
     org.opencontainers.image.authors="Alex Justesen (@alexjustesen)"
 
-ARG LIBRESPEED_CLI_VERSION="1.0.12" \
-    OOKLA_CLI_VERSION="1.2.0"
-
 ENV AUTORUN_ENABLED="true" \
     PHP_OPCACHE_ENABLE="1" \
-    SHOW_WELCOME_MESSAGE="false"
+    SHOW_WELCOME_MESSAGE="false" \
+    TRUSTED_PROXY="local"
 
-# Switch to root so we can do root things
-USER root
+RUN apk add --no-cache jq iperf3 iputils
 
-# Install system dependencies and clean up in the same layer
-RUN apk add --no-cache jq iperf3 iputils \
-    && rm -rf /var/cache/apk/*
+RUN set -eu; \
+    case "${TARGETARCH}" in \
+        amd64) ookla_arch=x86_64 ;; \
+        arm64) ookla_arch=aarch64 ;; \
+        *) echo "Unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    curl --fail --silent --show-error --location --retry 3 -o /tmp/librespeed-cli.tgz \
+        "https://github.com/librespeed/speedtest-cli/releases/download/v${LIBRESPEED_CLI_VERSION}/librespeed-cli_${LIBRESPEED_CLI_VERSION}_linux_${TARGETARCH}.tar.gz"; \
+    curl --fail --silent --show-error --location --retry 3 -o /tmp/speedtest-cli.tgz \
+        "https://install.speedtest.net/app/cli/ookla-speedtest-${OOKLA_CLI_VERSION}-linux-${ookla_arch}.tgz"; \
+    mkdir -p /usr/share/licenses/librespeed-cli /usr/share/doc/ookla-speedtest; \
+    tar -xzf /tmp/librespeed-cli.tgz -C /usr/bin librespeed-cli; \
+    tar -xzf /tmp/librespeed-cli.tgz -C /usr/share/licenses/librespeed-cli LICENSE; \
+    tar -xzf /tmp/speedtest-cli.tgz -C /usr/bin speedtest; \
+    tar -xzf /tmp/speedtest-cli.tgz -C /usr/share/doc/ookla-speedtest speedtest.md speedtest.5; \
+    rm /tmp/librespeed-cli.tgz /tmp/speedtest-cli.tgz
 
-# Install CLI tools for amd64
-RUN set -e; \
-    curl -o /tmp/librespeed-cli.tgz -L \
-        "https://github.com/librespeed/speedtest-cli/releases/download/v${LIBRESPEED_CLI_VERSION}/librespeed-cli_${LIBRESPEED_CLI_VERSION}_linux_amd64.tar.gz" \
-    && curl -o /tmp/speedtest-cli.tgz -L \
-        "https://install.speedtest.net/app/cli/ookla-speedtest-${OOKLA_CLI_VERSION}-linux-x86_64.tgz" \
-    && tar xzf /tmp/librespeed-cli.tgz -C /usr/bin \
-    && tar xzf /tmp/speedtest-cli.tgz -C /usr/bin \
-    && rm /tmp/librespeed-cli.tgz /tmp/speedtest-cli.tgz
+COPY root/ /
 
-# Install the intl extension with root permissions
-RUN install-php-extensions intl \
-    && rm -rf /tmp/*
-
-# Copy s6 service definitions for Laravel scheduler and queue worker
-COPY --chmod=755 root /
-
-# Drop back to our unprivileged user
-USER www-data
-
-# Set working directory
 WORKDIR /var/www/html
+COPY --chown=www-data:www-data --from=dependencies \
+    --exclude=.github --exclude=.devcontainer --exclude=.codex --exclude=docker --exclude=tests \
+    /app/ ./
+COPY --chown=www-data:www-data --from=assets /app/public/build/ ./public/build/
 
-# Copy source code and Composer dependencies from the dependencies stage
-COPY --chown=www-data:www-data --from=dependencies /app /var/www/html
-
-#############################
-# Production image
-#############################
-FROM base AS production
-
-COPY --chown=www-data:www-data --from=assets /app/public/build /var/www/html/public/build
+USER www-data

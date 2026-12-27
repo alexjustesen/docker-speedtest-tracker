@@ -1,78 +1,75 @@
 # 🐋 Speedtest Tracker Docker
 
-> [!WARNING]
-> These Docker images are under construction, use at your own risk..
+This [Speedtest Tracker](https://github.com/alexjustesen/speedtest-tracker) image is based on [ServerSideUp's Docker PHP](https://serversideup.net/open-source/docker-php/). It supports `linux/amd64` and `linux/arm64`.
 
-This image is based on [ServerSideUp's Docker PHP](https://serversideup.net/open-source/docker-php/) which is the gold standard for containerized PHP applications. These builds supports both `x86-64` and `arm64` architectures, 32-bit images are not and will not be supported.
+## Using Docker Compose
 
-### Using
+Save this example as `compose.yaml`:
 
 ```yaml
-# compose.yml
 services:
-    php:
-        image: ghcr.io/alexjustesen/docker-speedtest-tracker:latest
-        ports:
-            - 80:8080
-            # - 443:8443
-        networks:
-            - speedtest
-        environment:
-            - APP_KEY=
-            - APP_URL=http://localhost
-            - DB_CONNECTION=pgsql
-            - DB_HOST=db
-            - DB_PORT=5432
-            - DB_DATABASE=speedtest
-            - DB_USERNAME=speedtest
-            - DB_PASSWORD=
-        depends_on:
-            - db
+  app:
+    image: ghcr.io/alexjustesen/docker-speedtest-tracker:latest
+    ports:
+      - "80:8080"
+    environment:
+      APP_KEY: ${APP_KEY:?Set APP_KEY in .env}
+      APP_URL: ${APP_URL:-http://localhost}
+      DB_CONNECTION: pgsql
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_DATABASE: speedtest
+      DB_USERNAME: speedtest
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+    depends_on:
+      db:
+        condition: service_healthy
 
-    db:
-        image: 'postgres:18-alpine'
-        ports:
-            - '${FORWARD_DB_PORT:-5432}:5432'
-        environment:
-            PGPASSWORD: '${DB_PASSWORD:-secret}'
-            POSTGRES_DB: '${DB_DATABASE}'
-            POSTGRES_USER: '${DB_USERNAME}'
-            POSTGRES_PASSWORD: '${DB_PASSWORD:-secret}'
-        volumes:
-            - 'db:/var/lib/postgresql/data'
-        networks:
-            - speedtest
-        healthcheck:
-            test:
-                - CMD
-                - pg_isready
-                - '-q'
-                - '-d'
-                - '${DB_DATABASE}'
-                - '-U'
-                - '${DB_USERNAME}'
-            retries: 3
-            timeout: 5s
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: speedtest
+      POSTGRES_USER: speedtest
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+    volumes:
+      - db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-d", "speedtest", "-U", "speedtest"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
 
-networks:
-    speedtest:
-        driver: bridge
 volumes:
-    db:
-        driver: local
+  db:
 ```
 
-### Build
+Create a `.env` next to the Compose file with `APP_KEY` and `DB_PASSWORD`. Use the output of `openssl rand -base64 32` for `APP_KEY` and add the `base64:` prefix. Keep the key when recreating the container. Choose a database password, then run `docker compose up -d`.
 
-Clone the repository and use the `build` script to build the version you want to use. Use either a tagged version like `v1.0.0` or `latest`, if you don't specify a tag it will pull the main branch.
+The database volume path in this example is for PostgreSQL 18. If you're already running PostgreSQL, back up your data and check the [PostgreSQL image upgrade instructions](https://hub.docker.com/_/postgres) before changing the mount or major version.
+
+### Reverse proxies
+
+The image sets `TRUSTED_PROXY=local` for nginx. That lets proxies connecting from Docker networks, the LAN, or loopback pass the real client IP. Only expose the application through your proxy when you rely on those forwarded headers.
+
+- If Cloudflare's public edge connects directly to nginx, set `TRUSTED_PROXY=cloudflare`. A local `cloudflared` container on a private Docker network can use the default.
+- If users connect directly without a proxy, set `TRUSTED_PROXY=off` and `TRUSTED_PROXIES: ""` in the app's Compose environment to disable forwarded-header trust in nginx and Laravel, respectively.
+- Set `APP_URL` to the public address when using a reverse proxy, including `https://` if it terminates TLS.
+
+### Image tags
+
+- `latest`, `X`, and `X.Y` are updated for the latest stable upstream release. `X.Y.Z` identifies a specific release. Older releases and pre-releases can be built without moving the stable aliases.
+- `dev` builds the latest stable Speedtest Tracker release using this repository's current build configuration. `dev-amd64` and `dev-arm64` are also available.
+- The scheduled rebuild refreshes the latest stable release with patched base images and system packages.
+
+## Building locally
+
+Use Docker with Buildx. `./build.sh latest` also requires `curl` and `jq`. The script loads the resulting image into your local Docker engine.
 
 ```bash
-# Build with current main branch
-./build.sh
-
-# Build latest release
-./build.sh latest
-
-# Build a specific release
-./build.sh v1.2.3
+./build.sh                            # Build current upstream main
+./build.sh latest                     # Build the latest upstream release
+./build.sh v1.16.2                    # Build a specific upstream release
+./build.sh --platform linux/amd64 v1.16.2
 ```
+
+When calling `docker buildx build` directly, pass a branch, release tag, or commit SHA as `RELEASE_TAG`. It defaults to `main`.
