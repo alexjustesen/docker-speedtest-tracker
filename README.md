@@ -63,6 +63,7 @@ Set `APP_URL` to the public address when using a reverse proxy, including `https
 - `latest`, `X`, and `X.Y` are updated for the latest stable upstream release. `X.Y.Z` identifies a specific release. Older releases and pre-releases can be built without moving the stable aliases.
 - `dev` builds the latest stable Speedtest Tracker release using this repository's current build configuration. `dev-amd64` and `dev-arm64` are also available.
 - The scheduled rebuild refreshes the latest stable release with patched base images and system packages.
+- Stable tags are kept indefinitely. Pre-release tags such as `1.18.0-beta.1` are removed about a month after they're published.
 
 ### Verifying images
 

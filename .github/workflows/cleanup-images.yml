@@ -1,0 +1,61 @@
+name: Clean Up Images
+
+# Monthly cleanup of ghcr.io/alexjustesen/docker-speedtest-tracker:
+# - stable tags (latest, X, X.Y, X.Y.Z, dev, dev-<arch>) are never deleted
+# - pre-release tags (X.Y.Z-<suffix>) are deleted once they're 30 days old
+# - untagged images and orphaned attestations are deleted after 2 days
+#
+# GITHUB_TOKEN can only delete package versions when this repository has the
+# Admin role under Package settings → Manage Actions access.
+on:
+  schedule:
+    - cron: '0 6 1 * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Only report what would be deleted'
+        type: boolean
+        default: true
+
+# Share the release queue so cleanup never runs while an image is being published.
+concurrency:
+  group: docker-release
+  queue: max
+
+permissions: {}
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-24.04
+    permissions:
+      packages: write
+    env:
+      # Matches every stable tag. The action gives exclusions priority over
+      # every delete rule, including the images' platform children and attestations.
+      STABLE_TAGS: '^(latest|dev|dev-.+|[0-9]+|[0-9]+\.[0-9]+|[0-9]+\.[0-9]+\.[0-9]+)$'
+    steps:
+      - name: Delete pre-release tags older than 30 days
+        uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
+        with:
+          package: docker-speedtest-tracker
+          use-regex: true
+          delete-tags: '^[0-9]+\.[0-9]+\.[0-9]+-.+$'
+          exclude-tags: ${{ env.STABLE_TAGS }}
+          older-than: 30 days
+          # Scheduled runs have no inputs, so they delete for real.
+          dry-run: ${{ inputs.dry_run == true }}
+
+      # Runs second so it also removes attestations left by the step above.
+      # The 2-day window protects a publish in progress: its per-arch images
+      # are untagged for a few minutes before the multi-arch tag is created.
+      - name: Delete untagged images and orphaned attestations
+        uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
+        with:
+          package: docker-speedtest-tracker
+          use-regex: true
+          exclude-tags: ${{ env.STABLE_TAGS }}
+          delete-untagged: true
+          delete-orphaned-images: true
+          older-than: 2 days
+          validate: true
+          dry-run: ${{ inputs.dry_run == true }}
