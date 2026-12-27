@@ -28,8 +28,22 @@ case "$version" in
     *) release_tag=$version ;;
 esac
 
+# CI reads the Ookla CLI version from the OOKLA_CLI_VERSION repository variable.
+ookla_cli_version=${OOKLA_CLI_VERSION:-}
+if [[ -z $ookla_cli_version ]] && command -v gh >/dev/null 2>&1; then
+    ookla_cli_version=$(gh variable get OOKLA_CLI_VERSION --repo alexjustesen/docker-speedtest-tracker 2>/dev/null || true)
+fi
+if [[ ! $ookla_cli_version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "Set OOKLA_CLI_VERSION to the Ookla CLI version to install, for example: OOKLA_CLI_VERSION=1.3.0 $0 ${version}" >&2
+    exit 1
+fi
+
 cd "$(dirname "$0")"
-build_args+=(--build-arg "RELEASE_TAG=$release_tag" --tag "speedtest-tracker-docker:$version")
+build_args+=(
+    --build-arg "RELEASE_TAG=$release_tag"
+    --build-arg "OOKLA_CLI_VERSION=$ookla_cli_version"
+    --tag "speedtest-tracker-docker:$version"
+)
 docker buildx build --pull --load "${build_args[@]}" .
 
-echo "Image loaded as speedtest-tracker-docker:$version (upstream ref: $release_tag)"
+echo "Image loaded as speedtest-tracker-docker:$version (upstream ref: $release_tag, Ookla CLI: $ookla_cli_version)"

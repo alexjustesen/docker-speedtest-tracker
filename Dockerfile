@@ -34,7 +34,8 @@ RUN npm run build
 
 FROM php AS production
 ARG TARGETARCH
-ARG OOKLA_CLI_VERSION=1.3.0
+# Set by CI from the OOKLA_CLI_VERSION repository variable.
+ARG OOKLA_CLI_VERSION
 
 LABEL org.opencontainers.image.title="speedtest-tracker-docker" \
     org.opencontainers.image.authors="Alex Justesen (@alexjustesen)"
@@ -46,6 +47,7 @@ ENV AUTORUN_ENABLED="true" \
 RUN apk add --no-cache iputils
 
 RUN set -eu; \
+    : "${OOKLA_CLI_VERSION:?Set the OOKLA_CLI_VERSION build arg, for example --build-arg OOKLA_CLI_VERSION=1.3.0}"; \
     case "${TARGETARCH}" in \
         amd64) ookla_arch=x86_64 ;; \
         arm64) ookla_arch=aarch64 ;; \

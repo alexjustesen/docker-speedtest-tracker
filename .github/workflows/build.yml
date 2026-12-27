@@ -23,6 +23,7 @@ jobs:
     outputs:
       image: ${{ steps.release.outputs.image }}
       release_tag: ${{ steps.release.outputs.tag }}
+      ookla_cli_version: ${{ steps.release.outputs.ookla_cli_version }}
       labels: ${{ steps.meta.outputs.labels }}
       version: ${{ steps.meta.outputs.version }}
     steps:
@@ -30,8 +31,16 @@ jobs:
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
+          OOKLA_CLI_VERSION: ${{ vars.OOKLA_CLI_VERSION }}
           REQUESTED_TAG: ${{ inputs.release_tag }}
         run: |
+          # Repository variables may not be passed to pull requests from forks.
+          if [[ ! $OOKLA_CLI_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "The OOKLA_CLI_VERSION repository variable must be set to a version like 1.3.0, got: '${OOKLA_CLI_VERSION}'" >&2
+            exit 1
+          fi
+          echo "ookla_cli_version=$OOKLA_CLI_VERSION" >> "$GITHUB_OUTPUT"
+
           tag=$REQUESTED_TAG
           if [[ $tag == latest ]]; then
             tag=$(curl --fail --silent --show-error --retry 3 \
@@ -100,7 +109,9 @@ jobs:
           outputs: ${{ inputs.publish && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', needs.prepare.outputs.image) || 'type=docker' }}
           tags: ${{ !inputs.publish && 'speedtest-tracker:smoke' || '' }}
           labels: ${{ needs.prepare.outputs.labels }}
-          build-args: RELEASE_TAG=${{ needs.prepare.outputs.release_tag }}
+          build-args: |
+            RELEASE_TAG=${{ needs.prepare.outputs.release_tag }}
+            OOKLA_CLI_VERSION=${{ needs.prepare.outputs.ookla_cli_version }}
           cache-from: type=gha,scope=${{ inputs.publish && 'publish' || 'test' }}-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=${{ inputs.publish && 'publish' || 'test' }}-${{ matrix.arch }}
 

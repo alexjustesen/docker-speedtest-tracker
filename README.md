@@ -86,11 +86,14 @@ docker buildx imagetools inspect ghcr.io/alexjustesen/docker-speedtest-tracker:l
 
 Use Docker with Buildx. `./build.sh latest` also requires `curl` and `jq`. The script loads the resulting image into your local Docker engine.
 
+The Ookla CLI version comes from the `OOKLA_CLI_VERSION` repository variable in CI. Locally, `build.sh` uses `OOKLA_CLI_VERSION` from your environment. Otherwise it reads the repository variable with the [GitHub CLI](https://cli.github.com/), which only works if you have access to the repository's settings.
+
 ```bash
+export OOKLA_CLI_VERSION=1.3.0
 ./build.sh                            # Build current upstream main
 ./build.sh latest                     # Build the latest upstream release
 ./build.sh v1.16.2                    # Build a specific upstream release
 ./build.sh --platform linux/amd64 v1.16.2
 ```
 
-When calling `docker buildx build` directly, pass a branch, release tag, or commit SHA as `RELEASE_TAG`. It defaults to `main`.
+When calling `docker buildx build` directly, pass both build args. `RELEASE_TAG` is a branch, release tag, or commit SHA and defaults to `main`. `OOKLA_CLI_VERSION` is required.
